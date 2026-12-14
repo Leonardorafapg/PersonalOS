@@ -607,6 +607,11 @@ def log_study(ctx: Ctx, topic_id: str, minutes: int, day: date | None = None, no
     entry = None
     if entry_id:
         entry = get_live(ctx, "calendar_entry", CalendarEntry, entry_id, "entry_id")
+    if entry is not None and entry.rrule and mark_entry_done:
+        raise validation(
+            "entry_id is a whole recurring series. Mark the occurrence done with save_calendar_entries "
+            "(scope='this'), then log without mark_entry_done.", "entry_id",
+        )
     if day is None:
         day = entry.start_at.astimezone(ctx.tz).date() if entry else ctx.today()
     s = _create_session(ctx, topic, minutes, day, notes, entry.id if entry else None, progress, status)

@@ -11,6 +11,7 @@ from app.domains.projects.models import Project
 from app.domains.routines.models import Routine, WorkoutSession
 from app.domains.study.models import StudySession, StudyTopic
 from app.domains.tasks.models import Task
+from app.domains.whatsapp.models import WaFile  # noqa: F401
 
 MODELS.update(
     {

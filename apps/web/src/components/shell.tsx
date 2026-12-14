@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Activity, BookOpen, CalendarRange, Dumbbell, FolderKanban, ListChecks, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
+  Activity, BookOpen, CalendarRange, Dumbbell, FolderKanban, ListChecks, MessageCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen,
   Plus, Settings, Sun,
 } from "lucide-react";
 import Link from "next/link";
@@ -20,6 +20,7 @@ const MAIN = [
 const MORE = [
   { href: "/projetos", label: "Projetos", icon: FolderKanban },
   { href: "/treinos", label: "Treinos", icon: Dumbbell },
+  { href: "/whatsapp", label: "WhatsApp", icon: MessageCircle },
   { href: "/atividade", label: "Atividade", icon: Activity },
   { href: "/config", label: "Configurações", icon: Settings },
 ];

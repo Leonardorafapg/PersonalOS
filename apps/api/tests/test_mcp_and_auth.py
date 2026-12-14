@@ -52,7 +52,7 @@ def test_mcp_lists_tools(client):
     assert {"get_context", "get_schedule", "list_tasks", "get_projects", "get_study", "get_operation_log",
             "save_tasks", "save_calendar_entries", "set_day_plan", "save_projects", "save_study_topics",
             "log_study", "save_routines", "save_preferences", "delete_entity", "undo_operation"} <= names
-    assert len(names) == 18
+    assert len(names) == 24
 
 
 def test_mcp_get_context_and_actor_is_claude(client):

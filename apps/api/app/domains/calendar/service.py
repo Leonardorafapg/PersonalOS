@@ -285,7 +285,8 @@ def _apply_entry(ctx: Ctx, item: EntryUpsert, touched: list[CalendarEntry]) -> d
         new_local = to_utc(item.start, ctx.tz).astimezone(ctx.tz).replace(tzinfo=None)
         anchor = e.start_at.astimezone(ctx.tz).replace(tzinfo=None) + (new_local - occ)
         new_end = item.end
-        item = item.model_copy(update={"start": anchor, "end": (anchor + (item.end - item.start)) if new_end else None})
+        length = to_utc(new_end, ctx.tz) - to_utc(item.start, ctx.tz) if new_end else None
+        item = item.model_copy(update={"start": anchor, "end": anchor + length if new_end else None})
         sent = sent | {"start"} | ({"end"} if new_end else set())
     if "start" in sent or "end" in sent or "all_day" in sent or brand_new:
         if item.start is not None:
@@ -344,6 +345,8 @@ def _apply_entry(ctx: Ctx, item: EntryUpsert, touched: list[CalendarEntry]) -> d
 
     prev_status = bv.get("status") if bv else None
     action = finish(ctx, d, ET, label)
+    if not created and e.rrule and bv.get("start_at") and bv["start_at"] != e.start_at:
+        _shift_overrides(ctx, e, bv["start_at"])
     if e.status in ACTIVE and action != "unchanged":
         touched.append(e)
     # a finished study block becomes a study session
@@ -352,6 +355,23 @@ def _apply_entry(ctx: Ctx, item: EntryUpsert, touched: list[CalendarEntry]) -> d
 
         auto_session_from_entry(ctx, e)
     return {"action": action, "entry": entry_out(ctx, Occ(e, e.start_at, e.end_at), LinkMaps(ctx, [e]))}
+
+
+def _shift_overrides(ctx: Ctx, master: CalendarEntry, old_start: datetime) -> None:
+    """Changed occurrences point at the original slot; move that pointer along with the series."""
+    def wall(x: datetime) -> datetime:
+        return x.astimezone(ctx.tz).replace(tzinfo=None)
+
+    delta = wall(master.start_at) - wall(old_start)
+    for row in ctx.db.scalars(
+        select(CalendarEntry).where(
+            CalendarEntry.user_id == ctx.user_id, CalendarEntry.series_id == master.id,
+            CalendarEntry.deleted_at.is_(None),
+        )
+    ).all():
+        d = Draft(row, False, audit.snapshot(row))
+        row.original_start = to_utc(wall(row.original_start) + delta, ctx.tz)
+        finish(ctx, d, ET, row.title)
 
 
 def _free_hint(ctx: Ctx, day: date) -> str | None:
@@ -456,6 +476,12 @@ def delete_entry(ctx: Ctx, ident: str, *, scope: str = "all", occurrence_start: 
             f"'{e.title}' is a FIXED entry; deleting it needs the user's explicit request.",
             hint="If the user explicitly asked to delete it, resend with confirm_fixed=true and a short reason.",
         )
+    master = ctx.db.get(CalendarEntry, e.series_id) if e.series_id else None
+    if master is not None and master.deleted_at is None:
+        d = Draft(e, False, audit.snapshot(e))
+        e.status = "cancelled"
+        finish(ctx, d, ET, e.title if not reason else f"{e.title} (deleted: {reason.strip()})")
+        return {"cancelled_occurrence": fmt(ET, e.id)}
     n = 0
     if e.rrule:
         for x in ctx.db.scalars(

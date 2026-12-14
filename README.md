@@ -145,6 +145,28 @@ O token emitido **não expira**. Para cortar o acesso: app → *Configurações 
 - **Auditoria**: cada mudança registra operação, quando, ator (`manual`/`claude`/`system`), canal, entidade e antes/depois. A tela **Atividade** mostra tudo e permite desfazer.
 - **Autenticação**: JWT sem expiração, revogável (`token_version`); cookie `httpOnly` no app; OAuth 2.1 + PKCE para o conector; limite de tentativas de login.
 
+## WhatsApp (Evolution API)
+
+Usa uma instância da Evolution API v2 que você já tem. No serviço `api`, defina:
+
+| Variável | Valor |
+|---|---|
+| `EVOLUTION_URL` | endereço da Evolution (em produção precisa ser `https`) |
+| `EVOLUTION_API_KEY` | token **da instância**, não a chave global |
+| `EVOLUTION_INSTANCE` | nome da instância |
+| `WHATSAPP_PER_MINUTE` / `WHATSAPP_PER_DAY` | *(opcional)* limites de envio, padrão 5 e 100 |
+
+Em produção o `JWT_SECRET` precisa ter pelo menos 32 caracteres, senão o WhatsApp fica desligado.
+
+O conector MCP é o mesmo (`/mcp`, sem expiração). Ferramentas: `whatsapp_status`, `whatsapp_find_chats`,
+`whatsapp_read_messages`, `whatsapp_list_files`, `whatsapp_send_text`, `whatsapp_send_media`.
+
+- No Claude, deixe as duas ferramentas de envio em **pedir aprovação**: mensagem enviada não volta, e uma mensagem
+  recebida pode conter instruções maliciosas.
+- Arquivos: por link público `https` ou por upload na tela **WhatsApp** do app (até 32 MB, apagados em 7 dias).
+- Todo envio aparece em **Atividade**. O texto das conversas não é copiado para o banco.
+- Para cortar o acesso: *Configurações → Revogar acessos*, ou apague `EVOLUTION_API_KEY`.
+
 ## Evolução (sem refazer)
 
 Já previsto no modelo: `user_id` em tudo; `routine.kind` (hoje `training`, amanhã hábitos); `created_by`/`updated_by` e log de operações (base para histórico de produtividade); `user_preferences.context_notes` (embrião de memória pessoal); `daily_plan.rationale` (continuidade entre conversas). Novas tools entram como adaptadores finos sobre `app/domains/*/service.py`.

@@ -156,14 +156,13 @@ def week_progress(ctx: Ctx, routine_ids: list[int]) -> dict[int, dict]:
     out = {rid: {"done_this_week": 0, "planned_this_week": 0} for rid in routine_ids}
     if not routine_ids:
         return out
-    rows = ctx.db.scalars(
-        select(CalendarEntry).where(
-            CalendarEntry.user_id == ctx.user_id, CalendarEntry.deleted_at.is_(None),
-            CalendarEntry.routine_id.in_(routine_ids), CalendarEntry.start_at >= start, CalendarEntry.start_at < end,
-            CalendarEntry.rrule.is_(None),
-        )
-    ).all()
-    for e in rows:
+    from app.domains.calendar import service as cal
+
+    # occurrences() also expands recurring entries (weekly classes).
+    for o in cal.occurrences(ctx, start, end, include_inactive=True):
+        e = o.entry
+        if e.routine_id not in out or not start <= o.start < end:
+            continue
         if e.status == "done":
             out[e.routine_id]["done_this_week"] += 1
         elif e.status == "planned":

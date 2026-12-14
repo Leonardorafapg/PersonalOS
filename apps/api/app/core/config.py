@@ -22,6 +22,16 @@ class Settings(BaseSettings):
     # Optional allow-list of browser origins (comma separated). Empty = any origin, but never with credentials.
     cors_origins: str = ""
     session_cookie_name: str = "pos_session"
+    # WhatsApp through an existing Evolution API v2 instance. Empty = feature off.
+    evolution_url: str = ""
+    evolution_api_key: str = ""  # the instance token, not the global key
+    evolution_instance: str = ""
+    whatsapp_per_minute: int = 5
+    whatsapp_per_day: int = 100
+
+    @property
+    def has_weak_secret(self) -> bool:
+        return self.jwt_secret.startswith(("dev-insecure", "change-me")) or len(self.jwt_secret) < 32
 
     @property
     def sqlalchemy_url(self) -> str:

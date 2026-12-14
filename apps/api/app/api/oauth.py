@@ -165,12 +165,14 @@ async def authorize_submit(
     if err:
         return HTMLResponse(f"<h3>Pedido de autorização inválido</h3><p>{html.escape(err)}</p>", status_code=400)
     ip = request.client.host if request.client else "?"
-    if ratelimit.blocked(ip):
+    account = "account:" + email.strip().lower()
+    if ratelimit.blocked(ip) or ratelimit.blocked(account, ratelimit.MAX_ACCOUNT_FAILS):
         return _render(fields, client["name"], "Muitas tentativas. Aguarde alguns minutos.", 429)
     with dbmod.SessionLocal() as db:
         user = identity.authenticate(db, email, password)
         if user is None:
             ratelimit.record_failure(ip)
+            ratelimit.record_failure(account)
             return _render(fields, client["name"], "E-mail ou senha inválidos.", 401)
         code = create_short_token(
             "code", 300, sub=str(user.id), tv=user.token_version, cid=fields["client_id"],

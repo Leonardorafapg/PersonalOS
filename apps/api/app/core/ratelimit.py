@@ -5,15 +5,17 @@ from collections import defaultdict, deque
 
 WINDOW = 300  # seconds
 MAX_FAILS = 10
+# Per account, whatever the IP: X-Forwarded-For can be forged.
+MAX_ACCOUNT_FAILS = 30
 _fails: dict[str, deque] = defaultdict(deque)
 
 
-def blocked(key: str) -> bool:
+def blocked(key: str, limit: int = MAX_FAILS) -> bool:
     q = _fails[key]
     now = time.time()
     while q and now - q[0] > WINDOW:
         q.popleft()
-    return len(q) >= MAX_FAILS
+    return len(q) >= limit
 
 
 def record_failure(key: str) -> None:

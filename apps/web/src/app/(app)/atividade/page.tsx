@@ -12,13 +12,14 @@ const TOOL: Record<string, string> = {
   save_tasks: "Tarefas", save_calendar_entries: "Agenda", set_day_plan: "Plano do dia", save_projects: "Projetos",
   save_study_topics: "Roadmap de estudos", log_study: "Registro de estudo", save_routines: "Treinos",
   save_preferences: "Preferências", log_workout: "Treino", delete_entity: "Exclusão", undo_operation: "Desfazer",
+  whatsapp_send_text: "WhatsApp: mensagem", whatsapp_send_media: "WhatsApp: arquivo",
 };
-const ACTION: Record<string, string> = { create: "criou", update: "alterou", delete: "excluiu", restore: "restaurou", reject: "recusado" };
+const ACTION: Record<string, string> = { create: "criou", update: "alterou", delete: "excluiu", restore: "restaurou", reject: "recusado", send: "enviou" };
 
 function Batch({ b, today, onUndo }: { b: OpBatch; today: string; onUndo: () => void }) {
   const [more, setMore] = useState(false);
   const rejected = b.result === "rejected";
-  const canUndo = !rejected && !b.undone_by && b.tool !== "undo_operation";
+  const canUndo = !rejected && !b.undone_by && b.tool !== "undo_operation" && !b.tool.startsWith("whatsapp_");
   const shown = more ? b.changes : b.changes.slice(0, 4);
   return (
     <li className={cx("rounded-2xl border bg-surface p-4", rejected ? "border-danger/30" : "border-line", b.undone_by && "opacity-55")}>

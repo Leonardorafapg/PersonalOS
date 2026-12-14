@@ -7,6 +7,7 @@ import { MORE_ITEMS } from "@/components/shell";
 const HINT: Record<string, string> = {
   "/projetos": "Contexto e tarefas por projeto",
   "/treinos": "Jiu-Jitsu, academia e cota semanal",
+  "/whatsapp": "Conexão e arquivos para o Claude enviar",
   "/atividade": "O que o Claude e você alteraram, com desfazer",
   "/config": "Preferências, conexão com o Claude e segurança",
 };

@@ -40,12 +40,14 @@ def _set_cookie(resp: Response, token: str) -> None:
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request):
     ip = request.client.host if request.client else "?"
-    if ratelimit.blocked(ip):
+    account = "account:" + body.email.strip().lower()
+    if ratelimit.blocked(ip) or ratelimit.blocked(account, ratelimit.MAX_ACCOUNT_FAILS):
         return JSONResponse({"ok": False, "error": {"code": "RATE_LIMITED", "message": "Muitas tentativas. Aguarde alguns minutos."}}, 429)
     with dbmod.SessionLocal() as db:
         user = identity.authenticate(db, body.email, body.password)
         if user is None:
             ratelimit.record_failure(ip)
+            ratelimit.record_failure(account)
             return JSONResponse({"ok": False, "error": {"code": "UNAUTHORIZED", "message": "E-mail ou senha inválidos."}}, 401)
         token = create_token(user.id, user.token_version)
         out = {"ok": True, "data": {"token": token, "user": {"id": user.id, "email": user.email, "name": user.name}}}

@@ -1,0 +1,48 @@
+"""REST for the WhatsApp screen: connection status and temporary file uploads."""
+
+from typing import Any, Callable
+
+from fastapi import APIRouter, Depends, Request
+from starlette.concurrency import run_in_threadpool
+
+from app.api.deps import current_user, respond
+from app.core.errors import AppError, validation
+from app.domains.identity.models import User
+from app.domains.whatsapp import service as wa
+
+router = APIRouter(prefix="/whatsapp")
+
+
+def _wrap(fn: Callable[[], Any]):
+    try:
+        return respond((200, {"ok": True, "data": fn()}))
+    except AppError as e:
+        return respond((e.http_status, {"ok": False, "error": e.to_dict()}))
+
+
+@router.get("/status")
+def status(user: User = Depends(current_user)):
+    return _wrap(lambda: wa.status(user.id))
+
+
+@router.get("/files")
+def files(user: User = Depends(current_user)):
+    return _wrap(lambda: wa.list_files(user.id))
+
+
+@router.post("/files")
+async def upload(name: str, request: Request, user: User = Depends(current_user)):
+    """The raw request body is the file."""
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > wa.MAX_FILE_BYTES:
+            err = validation(f"File larger than {wa.MAX_FILE_BYTES // 1024 // 1024} MB.", "file")
+            return respond((413, {"ok": False, "error": err.to_dict()}))
+    mime = request.headers.get("content-type", "").split(";")[0]
+    return await run_in_threadpool(_wrap, lambda: wa.save_file(user.id, name, mime, bytes(data)))
+
+
+@router.delete("/files/{file_id}")
+def remove(file_id: int, user: User = Depends(current_user)):
+    return _wrap(lambda: wa.delete_file(user.id, file_id))

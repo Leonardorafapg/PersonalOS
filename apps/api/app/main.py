@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import app.models  # noqa: F401  (registers every model)
-from app.api import oauth, routes
+from app.api import oauth, routes, whatsapp
 from app.core import db as dbmod
 from app.core.config import get_settings
 from app.core.errors import AppError
@@ -62,6 +62,7 @@ def create_app() -> FastAPI:
         return JSONResponse({"ok": False, "error": exc.to_dict()}, status_code=exc.http_status)
 
     app.include_router(oauth.router)
+    app.include_router(whatsapp.router)
     app.include_router(routes.router)
     # The MCP app answers /mcp; everything else it receives is a 404. Mounted last so API routes win.
     app.mount("/", McpAuth(mcp_asgi))
