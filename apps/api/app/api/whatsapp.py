@@ -40,11 +40,12 @@ def files(user: User = Depends(current_user)):
 
 async def _body(request: Request) -> tuple[bytes | None, Any]:
     """The raw request body is the file. Returns (data, None) or (None, error response) when it is too large."""
+    limit = wa.max_file_bytes()
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
-        if len(data) > wa.MAX_FILE_BYTES:
-            err = validation(f"File larger than {wa.MAX_FILE_BYTES // 1024 // 1024} MB.", "file")
+        if len(data) > limit:
+            err = validation(f"File larger than {limit // 1024 // 1024} MB.", "file")
             return None, respond((413, {"ok": False, "error": err.to_dict()}))
     return bytes(data), None
 

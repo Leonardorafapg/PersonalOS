@@ -399,7 +399,7 @@ def build_mcp() -> FastMCP:
     async def whatsapp_prepare_upload(ctx: Context, filename: str) -> CallToolResult:
         """Get a short-lived upload link (10 min) to put ONE file from the user's computer into the app, so it can
         be sent with whatsapp_send_media(file_id). POST the raw file bytes to upload_url (the `curl` field has the
-        command; set Content-Type to the file's MIME type). Up to 32 MB. Nothing is sent to anyone by this call."""
+        command; set Content-Type to the file's MIME type). Size limit: see max_mb in the answer. Nothing is sent to anyone by this call."""
         uid = _user_id(ctx)
         base = base_url(ctx.request_context.request)
         return await _wa(lambda: wa.upload_ticket(uid, filename, base))

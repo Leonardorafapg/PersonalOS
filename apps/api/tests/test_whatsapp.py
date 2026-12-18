@@ -73,7 +73,7 @@ def test_qrcode_for_pairing(client, sent, monkeypatch):
 
 def _ticket_path(client, filename="relatorio.pdf"):
     d = mcp_call(client, "whatsapp_prepare_upload", {"filename": filename}, expect_ok=True)["data"]
-    assert d["method"] == "POST" and d["expires_in_seconds"] == 600 and d["max_mb"] == 32
+    assert d["method"] == "POST" and d["expires_in_seconds"] == 600 and d["max_mb"] == 100
     assert d["upload_url"] in d["curl"]
     return "/whatsapp/upload?" + d["upload_url"].split("?", 1)[1]
 
@@ -113,10 +113,34 @@ def test_upload_link_enforces_size_and_checks_token_first(client, sent, monkeypa
 
     path = _ticket_path(client, "video.mp4")
     client.cookies.clear()
-    monkeypatch.setattr(service, "MAX_FILE_BYTES", 4)
+    monkeypatch.setattr(service, "max_file_bytes", lambda: 4)
     assert client.post(path, content=b"12345", headers={"Content-Type": "video/mp4"}).status_code == 413
     assert client.post("/whatsapp/upload?t=lixo", content=b"12345").status_code == 401  # never read the body
     assert client.post(path, content=b"1234", headers={"Content-Type": "video/mp4"}).status_code == 200
+
+
+def test_upload_limit_is_configurable_and_capped(monkeypatch):
+    from app.domains.whatsapp import service
+
+    s = get_settings()
+    assert service.max_file_bytes() == 100 * 1024 * 1024  # default, up from the old 32 MB
+    monkeypatch.setattr(s, "whatsapp_max_file_mb", 500)
+    assert service.max_file_bytes() == 500 * 1024 * 1024
+    monkeypatch.setattr(s, "whatsapp_max_file_mb", 999999)
+    assert service.max_file_bytes() == 2048 * 1024 * 1024  # never past WhatsApp's own document limit
+    monkeypatch.setattr(s, "whatsapp_max_file_mb", 0)
+    assert service.max_file_bytes() == 1024 * 1024
+
+
+def test_stored_files_share_a_total_cap(client, monkeypatch):
+    from app.domains.whatsapp import service
+
+    monkeypatch.setattr(service, "MAX_STORED_BYTES", 10)
+    r = client.post("/whatsapp/files?name=a.pdf", content=b"123456", headers={"Content-Type": "application/pdf"})
+    assert r.status_code == 200, r.text
+    r = client.post("/whatsapp/files?name=b.pdf", content=b"123456", headers={"Content-Type": "application/pdf"})
+    assert r.status_code == 422 and "in total" in r.text
+    assert client.get("/whatsapp/status").json()["data"]["max_file_mb"] == 100
 
 
 def test_pairing_is_not_an_mcp_tool():

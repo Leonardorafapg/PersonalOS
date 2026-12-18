@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     evolution_instance: str = ""
     whatsapp_per_minute: int = 5
     whatsapp_per_day: int = 100
+    # Largest file accepted for upload, in MB. WhatsApp itself takes up to 2048 MB as a document, but the file is kept
+    # in the database and base64-encoded in memory on send (about 5x its size at the peak): raise it with the
+    # service's memory in mind. For anything bigger, send a public https link instead (`url`).
+    whatsapp_max_file_mb: int = 100
 
     @property
     def has_weak_secret(self) -> bool:

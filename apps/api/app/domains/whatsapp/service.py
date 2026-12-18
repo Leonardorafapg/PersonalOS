@@ -28,10 +28,17 @@ from app.domains.whatsapp.models import WaFile
 
 SEND_TOOLS = ("whatsapp_send_text", "whatsapp_send_media")
 MAX_TEXT = 4096
-MAX_FILE_BYTES = 32 * 1024 * 1024
+MAX_FILE_MB_CEILING = 2048  # WhatsApp's own limit for a document; WHATSAPP_MAX_FILE_MB cannot go past it
 FILE_TTL = timedelta(days=7)
 MAX_STORED_FILES = 20
+MAX_STORED_BYTES = 1024 * 1024 * 1024  # all stored uploads of one user together
 MediaKind = Literal["auto", "image", "video", "audio", "document"]
+
+
+def max_file_bytes() -> int:
+    """Largest upload accepted (WHATSAPP_MAX_FILE_MB, between 1 MB and WhatsApp's own 2 GB document limit)."""
+    mb = max(1, min(get_settings().whatsapp_max_file_mb, MAX_FILE_MB_CEILING))
+    return mb * 1024 * 1024
 
 
 # -- reading ----------------------------------------------------------------
@@ -39,6 +46,7 @@ MediaKind = Literal["auto", "image", "video", "audio", "document"]
 def status(user_id: int) -> dict:
     s = get_settings()
     out = {"configured": evolution.configured(), "connected": False, "state": None,
+           "max_file_mb": max_file_bytes() // 1024 // 1024,
            "limits": {"per_minute": s.whatsapp_per_minute, "per_day": s.whatsapp_per_day},
            "sent_last_24h": _sent_since(user_id, timedelta(days=1))}
     if out["configured"]:
@@ -319,7 +327,7 @@ def upload_ticket(user_id: int, filename: str, base: str) -> dict:
     """A short-lived link that lets whoever holds it store ONE named file for this user, nothing else.
 
     Sending still goes through whatsapp_send_media, which the user approves. The file only lands in the same
-    temporary store as uploads made in the app (7 days, 32 MB, 20 files).
+    temporary store as uploads made in the app (7 days, WHATSAPP_MAX_FILE_MB, 20 files).
     """
     s = get_settings()
     if not evolution.configured():
@@ -333,14 +341,14 @@ def upload_ticket(user_id: int, filename: str, base: str) -> dict:
     url = f"{base.rstrip('/')}/whatsapp/upload?t={token}"
     return {
         "upload_url": url, "method": "POST", "body": "the raw file bytes", "expires_in_seconds": UPLOAD_TTL,
-        "max_mb": MAX_FILE_BYTES // 1024 // 1024,
+        "max_mb": max_file_bytes() // 1024 // 1024,
         "curl": f'curl -sS -X POST --data-binary "@PATH_TO_FILE" -H "Content-Type: MIME_TYPE" "{url}"',
         "next": "The answer has file_id; then call whatsapp_send_media with that file_id.",
     }
 
 
 def ticket_claims(token: str) -> dict:
-    """Check an upload link BEFORE reading the body, so a bad or expired link cannot make us swallow 32 MB."""
+    """Check an upload link BEFORE reading the body, so a bad or expired link cannot make us swallow a huge body."""
     s = get_settings()
     if s.is_production and s.has_weak_secret:
         raise AppError("WHATSAPP_NOT_CONFIGURED", "In production uploads require a strong JWT_SECRET.")
@@ -359,6 +367,10 @@ def save_file(user_id: int, name: str, mimetype: str | None, data: bytes) -> dic
         _purge(db)
         if db.scalar(select(func.count()).select_from(WaFile).where(WaFile.user_id == user_id)) >= MAX_STORED_FILES:
             raise validation(f"At most {MAX_STORED_FILES} stored files. Delete one first.", "file")
+        used = db.scalar(select(func.coalesce(func.sum(WaFile.size), 0)).where(WaFile.user_id == user_id)) or 0
+        if used + len(data) > MAX_STORED_BYTES:
+            raise validation(
+                f"Stored files would pass {MAX_STORED_BYTES // 1024 // 1024} MB in total. Delete some first.", "file")
         f = WaFile(user_id=user_id, name=name, mimetype=(mime or "application/octet-stream")[:120],
                    size=len(data), data=data, created_at=clock.now())
         db.add(f)

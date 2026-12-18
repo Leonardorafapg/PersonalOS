@@ -9,12 +9,12 @@ import { api } from "@/lib/api";
 
 type Status = {
   configured: boolean; connected: boolean; state: string | null;
-  sent_last_24h: number; limits: { per_day: number };
+  sent_last_24h: number; limits: { per_day: number }; max_file_mb?: number;
 };
 type WaFile = { file_id: number; name: string; size: number; expires_at: string };
 type Qr = { connected: boolean; qr: string | null; pairing_code: string | null };
 
-const MAX_MB = 32;
+const DEFAULT_MAX_MB = 100; // only until the server says its own limit (status.max_file_mb)
 
 export default function WhatsAppPage() {
   const toast = useToast();
@@ -34,6 +34,7 @@ export default function WhatsAppPage() {
     enabled: showQr, refetchInterval: 20000, retry: false, gcTime: 0,
   });
   const connected = !!status.data?.connected;
+  const maxMb = status.data?.max_file_mb ?? DEFAULT_MAX_MB;
   useEffect(() => {
     if (pairing && connected) toast.show("WhatsApp conectado.");
   }, [pairing, connected, toast]);
@@ -41,7 +42,7 @@ export default function WhatsAppPage() {
   const reload = () => qc.invalidateQueries({ queryKey: ["wa-files"] });
 
   const upload = async (file: File) => {
-    if (file.size > MAX_MB * 1024 * 1024) return toast.error(new Error(`O arquivo passa de ${MAX_MB} MB.`));
+    if (file.size > maxMb * 1024 * 1024) return toast.error(new Error(`O arquivo passa de ${maxMb} MB.`));
     setBusy(true);
     try {
       const res = await fetch(`/api/whatsapp/files?name=${encodeURIComponent(file.name)}`, {
@@ -117,7 +118,7 @@ export default function WhatsAppPage() {
 
       <section className="mt-5 rounded-2xl border border-line bg-surface p-5">
         <h2 className="text-[17px] font-semibold tracking-tight">Arquivos para enviar</h2>
-        <p className="mt-0.5 text-sm text-muted">Até {MAX_MB} MB cada. São apagados depois de 7 dias.</p>
+        <p className="mt-0.5 text-sm text-muted">Até {maxMb} MB cada. São apagados depois de 7 dias.</p>
         <input
           ref={input} type="file" className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }}
