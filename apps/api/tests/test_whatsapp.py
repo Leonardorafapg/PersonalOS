@@ -71,6 +71,54 @@ def test_qrcode_for_pairing(client, sent, monkeypatch):
     assert client.get("/whatsapp/qrcode").json()["data"] == {"connected": True, "qr": None, "pairing_code": None}
 
 
+def _ticket_path(client, filename="relatorio.pdf"):
+    d = mcp_call(client, "whatsapp_prepare_upload", {"filename": filename}, expect_ok=True)["data"]
+    assert d["method"] == "POST" and d["expires_in_seconds"] == 600 and d["max_mb"] == 32
+    assert d["upload_url"] in d["curl"]
+    return "/whatsapp/upload?" + d["upload_url"].split("?", 1)[1]
+
+
+def test_upload_link_then_send_file_from_the_computer(client, sent):
+    path = _ticket_path(client)
+    client.cookies.clear()  # the link itself is the credential: no session needed
+    r = client.post(path, content=b"%PDF-1.4 teste", headers={"Content-Type": "application/pdf"})
+    assert r.status_code == 200, r.text
+    file_id = r.json()["data"]["file_id"]
+    files = mcp_call(client, "whatsapp_list_files", expect_ok=True)["data"]["files"]
+    assert files[0]["file_id"] == file_id and files[0]["name"] == "relatorio.pdf"
+    mcp_call(client, "whatsapp_send_media", {"to": "5511999998888", "file_id": file_id, "caption": "segue"},
+             expect_ok=True)
+    p, body = sent[-1]
+    assert p == "message/sendMedia" and body["mediatype"] == "document" and body["mimetype"] == "application/pdf"
+    assert body["fileName"] == "relatorio.pdf" and body["caption"] == "segue"
+
+
+def test_upload_link_refuses_bad_expired_and_foreign_tokens(client, sent, monkeypatch):
+    from app.core.security import create_short_token
+
+    good = _ticket_path(client)
+    client.cookies.clear()
+    bad = good[:-3] + ("aaa" if not good.endswith("aaa") else "bbb")
+    assert client.post(bad, content=b"x").status_code == 401
+    assert client.post("/whatsapp/upload?t=lixo", content=b"x").status_code == 401
+    expired = create_short_token("wa_upload", -5, sub="1", name="a.pdf")
+    assert client.post(f"/whatsapp/upload?t={expired}", content=b"x").status_code == 401
+    other = create_short_token("oauth_code", 600, sub="1", name="a.pdf")  # another kind of signed blob
+    assert client.post(f"/whatsapp/upload?t={other}", content=b"x").status_code == 401
+    assert client.get("/whatsapp/files").status_code == 401  # and it opens nothing else
+
+
+def test_upload_link_enforces_size_and_checks_token_first(client, sent, monkeypatch):
+    from app.domains.whatsapp import service
+
+    path = _ticket_path(client, "video.mp4")
+    client.cookies.clear()
+    monkeypatch.setattr(service, "MAX_FILE_BYTES", 4)
+    assert client.post(path, content=b"12345", headers={"Content-Type": "video/mp4"}).status_code == 413
+    assert client.post("/whatsapp/upload?t=lixo", content=b"12345").status_code == 401  # never read the body
+    assert client.post(path, content=b"1234", headers={"Content-Type": "video/mp4"}).status_code == 200
+
+
 def test_pairing_is_not_an_mcp_tool():
     """Linking a device gives full access to the account, so only the signed-in owner may do it, in the app."""
     import asyncio

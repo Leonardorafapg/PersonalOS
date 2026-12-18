@@ -21,6 +21,7 @@ from app.core import clock, db as dbmod
 from app.core.config import get_settings
 from app.core.ctx import new_batch_id
 from app.core.errors import AppError, not_found, validation
+from app.core.security import create_short_token, decode_short_token
 from app.domains.audit.models import OperationLog
 from app.domains.whatsapp import evolution
 from app.domains.whatsapp.models import WaFile
@@ -306,8 +307,51 @@ def list_files(user_id: int) -> dict:
         return {"files": [_file_out(f) for f in rows]}
 
 
+UPLOAD_TTL = 600  # seconds a one-off upload link stays valid
+_UPLOAD_TYP = "wa_upload"
+
+
+def _clean_name(name: str) -> str:
+    return re.sub(r"[\x00-\x1f/\\]", "_", name).strip()[-200:]
+
+
+def upload_ticket(user_id: int, filename: str, base: str) -> dict:
+    """A short-lived link that lets whoever holds it store ONE named file for this user, nothing else.
+
+    Sending still goes through whatsapp_send_media, which the user approves. The file only lands in the same
+    temporary store as uploads made in the app (7 days, 32 MB, 20 files).
+    """
+    s = get_settings()
+    if not evolution.configured():
+        raise AppError("WHATSAPP_NOT_CONFIGURED", "Set EVOLUTION_URL, EVOLUTION_API_KEY and EVOLUTION_INSTANCE.")
+    if s.is_production and s.has_weak_secret:
+        raise AppError("WHATSAPP_NOT_CONFIGURED", "In production uploads require a strong JWT_SECRET.")
+    name = _clean_name(filename)
+    if not name:
+        raise validation("filename is required.", "filename")
+    token = create_short_token(_UPLOAD_TYP, UPLOAD_TTL, sub=str(user_id), name=name)
+    url = f"{base.rstrip('/')}/whatsapp/upload?t={token}"
+    return {
+        "upload_url": url, "method": "POST", "body": "the raw file bytes", "expires_in_seconds": UPLOAD_TTL,
+        "max_mb": MAX_FILE_BYTES // 1024 // 1024,
+        "curl": f'curl -sS -X POST --data-binary "@PATH_TO_FILE" -H "Content-Type: MIME_TYPE" "{url}"',
+        "next": "The answer has file_id; then call whatsapp_send_media with that file_id.",
+    }
+
+
+def ticket_claims(token: str) -> dict:
+    """Check an upload link BEFORE reading the body, so a bad or expired link cannot make us swallow 32 MB."""
+    s = get_settings()
+    if s.is_production and s.has_weak_secret:
+        raise AppError("WHATSAPP_NOT_CONFIGURED", "In production uploads require a strong JWT_SECRET.")
+    claims = decode_short_token(token, _UPLOAD_TYP)
+    if not claims or not claims.get("name") or not str(claims.get("sub", "")).isdigit():
+        raise AppError("UNAUTHORIZED", "The upload link is invalid or has expired. Ask for a new one.")
+    return claims
+
+
 def save_file(user_id: int, name: str, mimetype: str | None, data: bytes) -> dict:
-    name = re.sub(r"[\x00-\x1f/\\]", "_", name).strip()[-200:]
+    name = _clean_name(name)
     if not name or not data:
         raise validation("A named, non-empty file is required.", "file")
     mime = mimetype if mimetype and mimetype != "application/octet-stream" else mimetypes.guess_type(name)[0]

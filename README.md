@@ -164,7 +164,18 @@ aparelho*. Quando o status vira "conectado" o painel fecha. O pareamento só exi
 de propósito não há ferramenta MCP para isso, porque conectar um aparelho dá acesso total à conta.
 
 O conector MCP é o mesmo (`/mcp`, sem expiração). Ferramentas: `whatsapp_status`, `whatsapp_find_chats`,
-`whatsapp_read_messages`, `whatsapp_list_files`, `whatsapp_send_text`, `whatsapp_send_media`.
+`whatsapp_read_messages`, `whatsapp_list_files`, `whatsapp_prepare_upload`, `whatsapp_send_text`,
+`whatsapp_send_media`.
+
+**Enviar foto, vídeo, áudio ou documento** (`whatsapp_send_media`), de três jeitos:
+- **Arquivo do seu computador:** o Claude chama `whatsapp_prepare_upload`, recebe um link de envio válido por 10
+  minutos, manda o arquivo para ele com `curl` (precisa de um terminal, como no Claude Code) e então envia pelo
+  `file_id`. O link só guarda um arquivo com aquele nome; não envia nada para ninguém e não abre o resto da API.
+- **Link público:** passe `url` (`https`, que baixa o arquivo direto).
+- **Pela tela WhatsApp do app:** suba o arquivo e peça ao Claude para mandar.
+
+Áudio vai como mensagem de voz; imagem, vídeo e documento aceitam legenda. O limite é 32 MB por arquivo, 20 arquivos
+guardados e 7 dias de validade. O envio em si continua em "pedir aprovação".
 
 - No Claude, deixe as duas ferramentas de envio em **pedir aprovação**: mensagem enviada não volta, e uma mensagem
   recebida pode conter instruções maliciosas.

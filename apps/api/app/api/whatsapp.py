@@ -38,17 +38,39 @@ def files(user: User = Depends(current_user)):
     return _wrap(lambda: wa.list_files(user.id))
 
 
-@router.post("/files")
-async def upload(name: str, request: Request, user: User = Depends(current_user)):
-    """The raw request body is the file."""
+async def _body(request: Request) -> tuple[bytes | None, Any]:
+    """The raw request body is the file. Returns (data, None) or (None, error response) when it is too large."""
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
         if len(data) > wa.MAX_FILE_BYTES:
             err = validation(f"File larger than {wa.MAX_FILE_BYTES // 1024 // 1024} MB.", "file")
-            return respond((413, {"ok": False, "error": err.to_dict()}))
+            return None, respond((413, {"ok": False, "error": err.to_dict()}))
+    return bytes(data), None
+
+
+@router.post("/files")
+async def upload(name: str, request: Request, user: User = Depends(current_user)):
+    data, too_big = await _body(request)
+    if too_big:
+        return too_big
     mime = request.headers.get("content-type", "").split(";")[0]
-    return await run_in_threadpool(_wrap, lambda: wa.save_file(user.id, name, mime, bytes(data)))
+    return await run_in_threadpool(_wrap, lambda: wa.save_file(user.id, name, mime, data))
+
+
+@router.post("/upload")
+async def upload_with_ticket(t: str, request: Request):
+    """Upload through the short-lived link that the MCP tool whatsapp_prepare_upload hands out (no login: the
+    signed link is the credential, valid for a few minutes and for one file name)."""
+    try:
+        claims = wa.ticket_claims(t)
+    except AppError as e:
+        return respond((e.http_status, {"ok": False, "error": e.to_dict()}))
+    data, too_big = await _body(request)
+    if too_big:
+        return too_big
+    mime = request.headers.get("content-type", "").split(";")[0]
+    return await run_in_threadpool(_wrap, lambda: wa.save_file(int(claims["sub"]), claims["name"], mime, data))
 
 
 @router.delete("/files/{file_id}")
