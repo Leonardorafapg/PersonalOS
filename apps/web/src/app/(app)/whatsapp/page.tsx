@@ -1,8 +1,8 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Trash2, Upload } from "lucide-react";
-import { useRef, useState } from "react";
+import { QrCode, Trash2, Upload } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/providers";
 import { Button, Chip, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -12,6 +12,7 @@ type Status = {
   sent_last_24h: number; limits: { per_day: number };
 };
 type WaFile = { file_id: number; name: string; size: number; expires_at: string };
+type Qr = { connected: boolean; qr: string | null; pairing_code: string | null };
 
 const MAX_MB = 32;
 
@@ -20,7 +21,22 @@ export default function WhatsAppPage() {
   const qc = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
-  const status = useQuery({ queryKey: ["wa-status"], queryFn: () => api.get<Status>("/whatsapp/status"), retry: false });
+  const [pairing, setPairing] = useState(false);
+  const status = useQuery({
+    queryKey: ["wa-status"], queryFn: () => api.get<Status>("/whatsapp/status"), retry: false,
+    // While the QR is on screen, notice the moment the phone links.
+    refetchInterval: (q) => (pairing && !q.state.data?.connected ? 3000 : false),
+  });
+  const showQr = pairing && !status.data?.connected;
+  // The QR expires within about a minute, so it is asked again while the panel is open.
+  const qr = useQuery({
+    queryKey: ["wa-qr"], queryFn: () => api.get<Qr>("/whatsapp/qrcode"),
+    enabled: showQr, refetchInterval: 20000, retry: false, gcTime: 0,
+  });
+  const connected = !!status.data?.connected;
+  useEffect(() => {
+    if (pairing && connected) toast.show("WhatsApp conectado.");
+  }, [pairing, connected, toast]);
   const files = useQuery({ queryKey: ["wa-files"], queryFn: () => api.get<{ files: WaFile[] }>("/whatsapp/files") });
   const reload = () => qc.invalidateQueries({ queryKey: ["wa-files"] });
 
@@ -71,6 +87,30 @@ export default function WhatsAppPage() {
                 : "Defina EVOLUTION_URL, EVOLUTION_API_KEY e EVOLUTION_INSTANCE na API."}
             </p>
             <Chip tone={s?.connected ? undefined : "danger"}>{s?.connected ? "conectado" : "desconectado"}</Chip>
+          </div>
+        )}
+        {s?.configured && !s.connected && !showQr && (
+          <Button variant="soft" className="mt-4" onClick={() => setPairing(true)}>
+            <QrCode className="size-4" />Conectar WhatsApp
+          </Button>
+        )}
+        {showQr && (
+          <div className="mt-4 flex flex-col items-center gap-3 border-t border-line pt-4">
+            {qr.isLoading ? <Spinner /> : qr.error ? (
+              <p className="text-sm text-danger">{qr.error.message}</p>
+            ) : qr.data?.qr ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={qr.data.qr} alt="QR code para conectar o WhatsApp" className="size-64 rounded-xl bg-white p-2" />
+            ) : (
+              <p className="text-sm text-muted">Gerando o QR code. Aguarde alguns segundos.</p>
+            )}
+            <ol className="list-decimal space-y-1 pl-5 text-sm text-muted">
+              <li>No celular, abra o WhatsApp.</li>
+              <li>Toque em Aparelhos conectados e depois em Conectar um aparelho.</li>
+              <li>Aponte a câmera para este QR code.</li>
+            </ol>
+            <p className="text-xs text-faint">O código troca sozinho. Não compartilhe esta tela: quem escanear acessa suas conversas.</p>
+            <Button variant="soft" onClick={() => setPairing(false)}>Cancelar</Button>
           </div>
         )}
       </section>

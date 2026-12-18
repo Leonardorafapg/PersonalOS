@@ -25,6 +25,14 @@ def status(user: User = Depends(current_user)):
     return _wrap(lambda: wa.status(user.id))
 
 
+@router.get("/qrcode")
+def qrcode(user: User = Depends(current_user)):
+    """QR code to link the phone. Short-lived: the screen asks again every few seconds."""
+    res = _wrap(wa.connect_qr)
+    res.headers["Cache-Control"] = "no-store"
+    return res
+
+
 @router.get("/files")
 def files(user: User = Depends(current_user)):
     return _wrap(lambda: wa.list_files(user.id))

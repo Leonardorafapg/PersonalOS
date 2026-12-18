@@ -47,6 +47,31 @@ def status(user_id: int) -> dict:
     return out
 
 
+_QR_PREFIX = "data:image/png;base64,"
+_B64 = re.compile(r"^[A-Za-z0-9+/=]+$")
+
+
+def connect_qr() -> dict:
+    """Ask Evolution for a pairing QR code so the owner can link the phone from the app.
+
+    Only the REST route calls this (signed-in owner); there is deliberately no MCP tool for it, because linking a
+    device gives full access to the account. The image is returned as a data URL after checking it is plain base64.
+    """
+    data = evolution.call("GET", "instance/connect", timeout=20)
+    if not isinstance(data, dict):
+        data = {}
+    if (data.get("instance") or {}).get("state") == "open":
+        return {"connected": True, "qr": None, "pairing_code": None}
+    raw = data.get("base64")
+    qr = None
+    if isinstance(raw, str):
+        payload = raw[len(_QR_PREFIX):] if raw.startswith(_QR_PREFIX) else raw
+        if payload and _B64.match(payload):
+            qr = _QR_PREFIX + payload
+    code = data.get("pairingCode")
+    return {"connected": False, "qr": qr, "pairing_code": code if isinstance(code, str) else None}
+
+
 def _records(data, key: str) -> list[dict]:
     """Evolution answers a bare list in some versions and {key: {records: [...]}} in others."""
     if isinstance(data, dict):

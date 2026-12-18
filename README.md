@@ -158,6 +158,11 @@ Usa uma instância da Evolution API v2 que você já tem. No serviço `api`, def
 
 Em produção o `JWT_SECRET` precisa ter pelo menos 32 caracteres, senão o WhatsApp fica desligado.
 
+**Conectar o número:** na tela **WhatsApp** do app, com a instância configurada e desconectada, toque em
+*Conectar WhatsApp*. Aparece um QR code (renovado sozinho): no celular, *Aparelhos conectados → Conectar um
+aparelho*. Quando o status vira "conectado" o painel fecha. O pareamento só existe no app, para o dono logado;
+de propósito não há ferramenta MCP para isso, porque conectar um aparelho dá acesso total à conta.
+
 O conector MCP é o mesmo (`/mcp`, sem expiração). Ferramentas: `whatsapp_status`, `whatsapp_find_chats`,
 `whatsapp_read_messages`, `whatsapp_list_files`, `whatsapp_send_text`, `whatsapp_send_media`.
 

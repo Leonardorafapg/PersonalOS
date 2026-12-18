@@ -55,6 +55,33 @@ def test_dry_run_limit_and_bad_input(client, sent):
         mcp_call(client, "whatsapp_send_media", {"to": "5511999998888", "url": url}, expect_ok=False)
 
 
+def test_qrcode_for_pairing(client, sent, monkeypatch):
+    answers = [
+        {"base64": "data:image/png;base64,iVBORw0KGgo=", "pairingCode": None, "count": 1},
+        {"base64": "iVBORw0KGgo=", "count": 1},                       # bare base64 gets the data-URL prefix
+        {"base64": "x\" onerror=\"alert(1)", "count": 1},             # anything that is not base64 is dropped
+        {"instance": {"instanceName": "i", "state": "open"}},        # already linked
+    ]
+    monkeypatch.setattr(evolution, "call", lambda method, path, *a, **k: answers.pop(0))
+    first = client.get("/whatsapp/qrcode")
+    assert first.status_code == 200 and first.headers["cache-control"] == "no-store"
+    assert first.json()["data"]["qr"] == "data:image/png;base64,iVBORw0KGgo="
+    assert client.get("/whatsapp/qrcode").json()["data"]["qr"] == "data:image/png;base64,iVBORw0KGgo="
+    assert client.get("/whatsapp/qrcode").json()["data"]["qr"] is None
+    assert client.get("/whatsapp/qrcode").json()["data"] == {"connected": True, "qr": None, "pairing_code": None}
+
+
+def test_pairing_is_not_an_mcp_tool():
+    """Linking a device gives full access to the account, so only the signed-in owner may do it, in the app."""
+    import asyncio
+
+    from app.mcp.server import build_mcp
+
+    names = {t.name for t in asyncio.run(build_mcp().list_tools())}
+    assert "whatsapp_status" in names
+    assert not [n for n in names if "qr" in n or "pair" in n or "connect" in n]
+
+
 def test_upload_then_send(client, sent):
     r = client.post("/whatsapp/files?name=aula.mp4", content=b"abc", headers={"Content-Type": "video/mp4"})
     file_id = r.json()["data"]["file_id"]
