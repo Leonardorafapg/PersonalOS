@@ -3,6 +3,7 @@
 from typing import Any, Callable
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import Response
 from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import current_user, respond
@@ -72,6 +73,21 @@ async def upload_with_ticket(t: str, request: Request):
         return too_big
     mime = request.headers.get("content-type", "").split(";")[0]
     return await run_in_threadpool(_wrap, lambda: wa.save_file(int(claims["sub"]), claims["name"], mime, data))
+
+
+@router.get("/download")
+async def download_with_ticket(t: str):
+    """Download a received attachment through the short-lived link that the MCP tool whatsapp_download_media
+    hands out (no login: the signed link is the credential, valid for a few minutes and for one stored file)."""
+    try:
+        claims = wa.download_claims(t)
+        name, mime, data = await run_in_threadpool(wa.file_content, int(claims["sub"]), claims["fid"])
+    except AppError as e:
+        return respond((e.http_status, {"ok": False, "error": e.to_dict()}))
+    safe = "".join(c if c.isalnum() or c in "._- " else "_" for c in name) or "arquivo"
+    return Response(content=data, media_type=mime or "application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="{safe}"', "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff"})
 
 
 @router.delete("/files/{file_id}")

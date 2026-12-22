@@ -52,8 +52,8 @@ def test_mcp_lists_tools(client):
     assert {"get_context", "get_schedule", "list_tasks", "get_projects", "get_study", "get_operation_log",
             "save_tasks", "save_calendar_entries", "set_day_plan", "save_projects", "save_study_topics",
             "log_study", "save_routines", "save_preferences", "delete_entity", "undo_operation"} <= names
-    assert "whatsapp_prepare_upload" in names
-    assert len(names) == 25
+    assert {"whatsapp_prepare_upload", "whatsapp_download_media"} <= names
+    assert len(names) == 26
 
 
 def test_mcp_get_context_and_actor_is_claude(client):

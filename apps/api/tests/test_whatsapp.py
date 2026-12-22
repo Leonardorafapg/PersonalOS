@@ -214,3 +214,74 @@ def test_gateway_error_is_reported_as_unknown(sent, monkeypatch):
     with pytest.raises(AppError) as err:
         evolution.call("POST", "message/sendText", {})
     assert err.value.code == "WHATSAPP_UNKNOWN"
+
+
+def _fake_attachments(monkeypatch, content=b"%PDF-1.4 cronograma"):
+    import base64
+
+    s = get_settings()
+    for k, v in (("evolution_url", "https://evo.test"), ("evolution_api_key", "k"), ("evolution_instance", "i")):
+        monkeypatch.setattr(s, k, v)
+    doc = {"key": {"id": "DOC1", "fromMe": False, "remoteJid": "5598984442227@s.whatsapp.net"},
+           "pushName": "Mariana", "messageTimestamp": 2,
+           "message": {"documentMessage": {"fileName": "cronograma.pdf", "mimetype": "application/pdf",
+                                           "fileLength": str(len(content))}}}
+    txt = {"key": {"id": "TXT1", "fromMe": True}, "messageTimestamp": 1, "message": {"conversation": "oi"}}
+    calls = []
+
+    def fake(method, path, body=None, **kwargs):
+        calls.append((path, body))
+        if path == "chat/findMessages":
+            wanted = ((body or {}).get("where") or {}).get("key", {}).get("id")
+            rows = [m for m in (doc, txt) if not wanted or m["key"]["id"] == wanted]
+            return {"messages": {"records": rows}}
+        if path == "chat/getBase64FromMediaMessage":
+            return {"base64": base64.b64encode(content).decode(), "mimetype": "application/pdf",
+                    "fileName": "cronograma.pdf"}
+        return {}
+
+    monkeypatch.setattr(evolution, "call", fake)
+    return calls
+
+
+def test_read_shows_attachments_and_media_only_filter(client, monkeypatch):
+    _fake_attachments(monkeypatch)
+    chat = "5598984442227@s.whatsapp.net"
+    msgs = mcp_call(client, "whatsapp_read_messages", {"chat": chat}, expect_ok=True)["data"]["messages"]
+    by_id = {m["message_id"]: m for m in msgs}
+    assert by_id["TXT1"]["type"] == "text" and "file_name" not in by_id["TXT1"]
+    assert by_id["DOC1"]["file_name"] == "cronograma.pdf" and by_id["DOC1"]["size"] == 19
+    only = mcp_call(client, "whatsapp_read_messages", {"chat": chat, "media_only": True}, expect_ok=True)
+    assert [m["message_id"] for m in only["data"]["messages"]] == ["DOC1"]
+
+
+def test_download_attachment_through_a_short_lived_link(client, monkeypatch):
+    content = b"%PDF-1.4 cronograma"
+    calls = _fake_attachments(monkeypatch, content)
+    chat = "5598984442227@s.whatsapp.net"
+    d = mcp_call(client, "whatsapp_download_media", {"chat": chat, "message_id": "DOC1"}, expect_ok=True)["data"]
+    assert d["name"] == "cronograma.pdf" and d["size"] == len(content) and d["download_url"] in d["curl"]
+    assert ("chat/getBase64FromMediaMessage",
+            {"message": {"key": {"id": "DOC1", "fromMe": False, "remoteJid": chat}}, "convertToMp4": False}) in calls
+    assert not [c for c in calls if c[0].startswith("message/send")]  # nothing is sent to anyone
+    client.cookies.clear()  # the signed link is the credential, no login needed
+    r = client.get("/whatsapp/download?" + d["download_url"].split("?", 1)[1])
+    assert r.status_code == 200 and r.content == content
+    assert r.headers["content-type"] == "application/pdf" and "cronograma.pdf" in r.headers["content-disposition"]
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_download_refuses_text_messages_unknown_ids_bad_links_and_big_files(client, monkeypatch):
+    _fake_attachments(monkeypatch)
+    chat = "5598984442227@s.whatsapp.net"
+    env = mcp_call(client, "whatsapp_download_media", {"chat": chat, "message_id": "TXT1"}, expect_ok=False)
+    assert env["error"]["code"] == "VALIDATION"
+    mcp_call(client, "whatsapp_download_media", {"chat": chat, "message_id": "NOPE"}, expect_ok=False)
+    assert client.get("/whatsapp/download?t=garbage").status_code == 401
+    # an upload link is not a download link
+    up = mcp_call(client, "whatsapp_prepare_upload", {"filename": "a.pdf"}, expect_ok=True)["data"]["upload_url"]
+    assert client.get("/whatsapp/download?" + up.split("?", 1)[1]).status_code == 401
+    monkeypatch.setattr(get_settings(), "whatsapp_max_file_mb", 1)
+    _fake_attachments(monkeypatch, b"x" * (1024 * 1024 + 1))
+    big = mcp_call(client, "whatsapp_download_media", {"chat": chat, "message_id": "DOC1"}, expect_ok=False)
+    assert big["error"]["code"] == "VALIDATION"

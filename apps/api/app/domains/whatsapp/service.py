@@ -1,4 +1,4 @@
-"""WhatsApp through the owner's Evolution instance: status, reading, sending and temporary uploads.
+"""WhatsApp through the owner's Evolution instance: status, reading, sending, temporary uploads and downloads.
 
 Messages are never copied into our database; reads go straight to Evolution. Every send attempt is written to
 the operation log. A sent message cannot be undone, so these rows are not revertible.
@@ -138,7 +138,28 @@ def _body(message: dict) -> tuple[str, str | None]:
     return "other", None
 
 
-def read_messages(chat: str, limit: int) -> dict:
+MEDIA_KINDS = ("image", "video", "audio", "document", "sticker")
+_MEDIA_NODES = {"imageMessage": "image", "videoMessage": "video", "audioMessage": "audio",
+                "documentMessage": "document", "stickerMessage": "sticker"}
+
+
+def _media_info(message: dict) -> dict:
+    """File name, MIME type and size of the attachment of one raw message (empty when it has none)."""
+    for raw in _MEDIA_NODES:
+        if raw in message:
+            node = message[raw] or {}
+            size = node.get("fileLength")
+            if isinstance(size, dict):  # protobuf long: {"low": n, ...}
+                size = size.get("low")
+            try:
+                size = int(size) if size is not None else None
+            except (TypeError, ValueError):
+                size = None
+            return {"file_name": node.get("fileName"), "mimetype": node.get("mimetype"), "size": size}
+    return {}
+
+
+def read_messages(chat: str, limit: int, media_only: bool = False) -> dict:
     jid = to_jid(chat)
     data = evolution.call(
         "POST", "chat/findMessages", {"where": {"key": {"remoteJid": jid}}, "page": 1, "offset": limit}
@@ -147,14 +168,20 @@ def read_messages(chat: str, limit: int) -> dict:
     for m in _records(data, "messages"):
         key = m.get("key") or {}
         kind, body = _body(m.get("message") or {})
+        if media_only and kind not in MEDIA_KINDS:
+            continue
         ts = int(m.get("messageTimestamp") or 0)
-        out.append({
+        item = {
+            "message_id": key.get("id"),
             "from_me": bool(key.get("fromMe")),
             "sender": None if key.get("fromMe") else (m.get("pushName") or key.get("participant")),
             "type": kind,
             "text": body,
             "at": datetime.fromtimestamp(ts, timezone.utc).isoformat() if ts else None,
-        })
+        }
+        if kind in MEDIA_KINDS:
+            item.update(_media_info(m.get("message") or {}))
+        out.append(item)
     out.sort(key=lambda x: x["at"] or "")
     return {
         "chat": jid,
@@ -376,6 +403,77 @@ def save_file(user_id: int, name: str, mimetype: str | None, data: bytes) -> dic
         db.add(f)
         db.commit()
         return _file_out(f)
+
+
+# -- downloading received attachments ---------------------------------------
+
+DOWNLOAD_TTL = 600  # seconds a one-off download link stays valid
+_DOWNLOAD_TYP = "wa_download"
+
+
+def download_media(user_id: int, chat: str, message_id: str, base: str) -> dict:
+    """Fetch one received attachment from Evolution, keep it in the temporary file store and hand back a
+    short-lived link to download it. Nothing is sent to anyone."""
+    jid = to_jid(chat)
+    if not message_id or not message_id.strip():
+        raise validation("message_id is required (see whatsapp_read_messages).", "message_id")
+    found = _records(evolution.call(
+        "POST", "chat/findMessages", {"where": {"key": {"remoteJid": jid, "id": message_id}}}), "messages")
+    msg = next((m for m in found if (m.get("key") or {}).get("id") == message_id), None)
+    if msg is None:
+        raise not_found("message", message_id)
+    kind, _ = _body(msg.get("message") or {})
+    if kind not in MEDIA_KINDS:
+        raise validation("That message has no attachment.", "message_id")
+    info = _media_info(msg.get("message") or {})
+    limit = max_file_bytes()
+    if info.get("size") and info["size"] > limit:
+        raise validation(f"Attachment larger than {limit // 1024 // 1024} MB.", "message_id")
+    data = evolution.call(
+        "POST", "chat/getBase64FromMediaMessage", {"message": {"key": msg["key"]}, "convertToMp4": False},
+        timeout=180)
+    raw = data.get("base64") if isinstance(data, dict) else None
+    if not isinstance(raw, str) or not raw:
+        raise AppError("WHATSAPP_REFUSED", "Evolution could not return this attachment (it may have expired).")
+    if raw.startswith("data:") and "," in raw:
+        raw = raw.split(",", 1)[1]
+    try:
+        content = base64.b64decode(raw, validate=True)
+    except ValueError as exc:
+        raise AppError("WHATSAPP_UNKNOWN", "Unexpected attachment data from the Evolution API.") from exc
+    if len(content) > limit:
+        raise validation(f"Attachment larger than {limit // 1024 // 1024} MB.", "message_id")
+    mime = (data.get("mimetype") if isinstance(data, dict) else None) or info.get("mimetype")
+    name = (data.get("fileName") if isinstance(data, dict) else None) or info.get("file_name")
+    if not name:
+        ext = mimetypes.guess_extension((mime or "").split(";")[0]) or ""
+        name = f"{kind}-{message_id[:8]}{ext}"
+    saved = save_file(user_id, name, mime, content)
+    token = create_short_token(_DOWNLOAD_TYP, DOWNLOAD_TTL, sub=str(user_id), fid=saved["file_id"])
+    url = f"{base.rstrip('/')}/whatsapp/download?t={token}"
+    return {
+        **saved, "download_url": url, "method": "GET", "expires_in_seconds": DOWNLOAD_TTL,
+        "curl": f'curl -sS -o "OUTPUT_FILE" "{url}"',
+        "next": "GET the download_url from a shell and save it where the user asked. The file stays in "
+                "whatsapp_list_files for 7 days.",
+    }
+
+
+def download_claims(token: str) -> dict:
+    claims = decode_short_token(token, _DOWNLOAD_TYP)
+    if not claims or not str(claims.get("sub", "")).isdigit() or not isinstance(claims.get("fid"), int):
+        raise AppError("UNAUTHORIZED", "The download link is invalid or has expired. Ask for a new one.")
+    return claims
+
+
+def file_content(user_id: int, file_id: int) -> tuple[str, str, bytes]:
+    with dbmod.SessionLocal() as db:
+        _purge(db)
+        db.commit()
+        f = db.get(WaFile, file_id)
+        if f is None or f.user_id != user_id:
+            raise not_found("file", file_id)
+        return f.name, f.mimetype, bytes(f.data)
 
 
 def delete_file(user_id: int, file_id: int) -> dict:
