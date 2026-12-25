@@ -30,7 +30,6 @@ SEND_TOOLS = ("whatsapp_send_text", "whatsapp_send_media")
 MAX_TEXT = 4096
 MAX_FILE_MB_CEILING = 2048  # WhatsApp's own limit for a document; WHATSAPP_MAX_FILE_MB cannot go past it
 FILE_TTL = timedelta(days=7)
-MAX_STORED_FILES = 20
 MAX_STORED_BYTES = 1024 * 1024 * 1024  # all stored uploads of one user together
 MediaKind = Literal["auto", "image", "video", "audio", "document"]
 
@@ -392,8 +391,6 @@ def save_file(user_id: int, name: str, mimetype: str | None, data: bytes) -> dic
     mime = mimetype if mimetype and mimetype != "application/octet-stream" else mimetypes.guess_type(name)[0]
     with dbmod.SessionLocal() as db:
         _purge(db)
-        if db.scalar(select(func.count()).select_from(WaFile).where(WaFile.user_id == user_id)) >= MAX_STORED_FILES:
-            raise validation(f"At most {MAX_STORED_FILES} stored files. Delete one first.", "file")
         used = db.scalar(select(func.coalesce(func.sum(WaFile.size), 0)).where(WaFile.user_id == user_id)) or 0
         if used + len(data) > MAX_STORED_BYTES:
             raise validation(

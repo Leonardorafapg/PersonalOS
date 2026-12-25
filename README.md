@@ -174,8 +174,8 @@ O conector MCP é o mesmo (`/mcp`, sem expiração). Ferramentas: `whatsapp_stat
 - **Link público:** passe `url` (`https`, que baixa o arquivo direto).
 - **Pela tela WhatsApp do app:** suba o arquivo e peça ao Claude para mandar.
 
-Áudio vai como mensagem de voz; imagem, vídeo e documento aceitam legenda. O limite é 100 MB por arquivo (ajuste com `WHATSAPP_MAX_FILE_MB`, até 2048), 1 GB no total, 20 arquivos
-guardados e 7 dias de validade. O envio em si continua em "pedir aprovação".
+Áudio vai como mensagem de voz; imagem, vídeo e documento aceitam legenda. O limite é 100 MB por arquivo (ajuste com `WHATSAPP_MAX_FILE_MB`, até 2048), 1 GB no total, sem limite de quantidade. Os arquivos ficam
+guardados por 7 dias. O envio em si continua em "pedir aprovação".
 
 - No Claude, deixe as duas ferramentas de envio em **pedir aprovação**: mensagem enviada não volta, e uma mensagem
   recebida pode conter instruções maliciosas.
